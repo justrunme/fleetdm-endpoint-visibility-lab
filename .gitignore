@@ -13,6 +13,9 @@ venv/
 htmlcov/
 .mypy_cache/
 
+# Tool reports
+osquery-ci.sarif
+
 # Lab runtime artifacts
 output/
 secrets/enroll_secret

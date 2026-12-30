@@ -1,0 +1,108 @@
+name: osquery-ci
+description: Validate FleetDM query, policy, and label YAML with osquery-ci
+author: justrunme
+
+inputs:
+  paths:
+    description: Files or directories to scan
+    required: false
+    default: fleet
+  max-ms:
+    description: Warn when a query exceeds this wall-clock time in milliseconds
+    required: false
+    default: "500"
+  fail-on:
+    description: Fail on error or warning
+    required: false
+    default: error
+  sarif-output:
+    description: Path for the SARIF report
+    required: false
+    default: osquery-ci.sarif
+  install-osquery:
+    description: Install osquery on Ubuntu runners when osqueryi is missing
+    required: false
+    default: "true"
+
+outputs:
+  findings-count:
+    description: Number of findings reported by osquery-ci
+    value: ${{ steps.run.outputs.findings-count }}
+  sarif-file:
+    description: Path to the generated SARIF file
+    value: ${{ steps.run.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install osquery
+      if: ${{ inputs.install-osquery == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v osqueryi >/dev/null 2>&1; then
+          osqueryi --version
+          exit 0
+        fi
+        if [ "$(uname -s)" != "Linux" ]; then
+          echo "osqueryi is not installed and automatic install is only supported on Linux" >&2
+          exit 1
+        fi
+        if command -v sudo >/dev/null 2>&1; then
+          SUDO=sudo
+        else
+          SUDO=
+        fi
+        $SUDO apt-get update
+        $SUDO apt-get install -y --no-install-recommends ca-certificates curl gnupg
+        curl -fsSL https://pkg.osquery.io/deb/pubkey.gpg \
+          | $SUDO gpg --dearmor -o /usr/share/keyrings/osquery-archive-keyring.gpg
+        echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/osquery-archive-keyring.gpg] https://pkg.osquery.io/deb deb main" \
+          | $SUDO tee /etc/apt/sources.list.d/osquery.list >/dev/null
+        $SUDO apt-get update
+        $SUDO apt-get install -y --no-install-recommends osquery
+        osqueryi --version
+
+    - name: Install osquery-ci
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -m pip install --upgrade pip setuptools wheel
+        python3 -m pip install "${{ github.action_path }}"
+
+    - name: Run osquery-ci
+      id: run
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):${HOME}/.local/bin:${PATH}"
+        command -v osquery-ci
+        SARIF_FILE="${{ inputs.sarif-output }}"
+        mkdir -p "$(dirname "${SARIF_FILE}")"
+        set +e
+        osquery-ci \
+          --paths "${{ inputs.paths }}" \
+          --max-ms "${{ inputs.max-ms }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          --format table
+        STATUS=$?
+        set -e
+        osquery-ci \
+          --paths "${{ inputs.paths }}" \
+          --max-ms "${{ inputs.max-ms }}" \
+          --fail-on error \
+          --format sarif \
+          --output "${SARIF_FILE}" || true
+        FINDINGS="$(python3 - "${SARIF_FILE}" <<'PY'
+        import json
+        import sys
+        from pathlib import Path
+
+        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        results = payload.get("runs", [{}])[0].get("results", [])
+        print(len(results))
+        PY
+        )"
+        echo "findings-count=${FINDINGS}" >> "${GITHUB_OUTPUT}"
+        echo "sarif-file=${SARIF_FILE}" >> "${GITHUB_OUTPUT}"
+        exit "${STATUS}"
