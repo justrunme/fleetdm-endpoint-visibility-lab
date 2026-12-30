@@ -334,22 +334,94 @@ def post_first_success(
     return last_status, last_response
 
 
+def list_named_resources(
+    base_url: str,
+    token: str,
+    path: str,
+    key: str,
+) -> dict[str, dict[str, Any]]:
+    url = base_url.rstrip("/") + path
+    if "?" not in path:
+        url += "?per_page=1000"
+    status, response = http_request("GET", url, token=token)
+    if status != 200:
+        raise SystemExit(f"failed to list {key} ({status}): {response}")
+    items: list[Any]
+    if isinstance(response, dict):
+        items = response.get(key) or []
+    elif isinstance(response, list):
+        items = response
+    else:
+        items = []
+    return {
+        str(item.get("name")): item
+        for item in items
+        if isinstance(item, dict) and item.get("name")
+    }
+
+
 def apply_queries(base_url: str, token: str, queries: list[dict[str, Any]]) -> None:
-    status, response = post_first_success(
-        base_url.rstrip("/") + "/api/v1/fleet/spec/queries",
-        token,
-        [
-            {"spec": {"queries": queries}},
-            {"specs": queries},
-            {"queries": queries},
-        ],
+    current = list_named_resources(base_url, token, "/api/v1/fleet/queries", "queries")
+    created = 0
+    skipped = 0
+    for query in queries:
+        name = str(query["name"])
+        if name in current:
+            print(f"query {name} already exists")
+            skipped += 1
+            continue
+        body = {
+            "name": name,
+            "description": query.get("description", ""),
+            "query": query["query"],
+            "observer_can_run": False,
+            "interval": query.get("interval", 0),
+            "platform": query.get("platform", ""),
+        }
+        status, response = http_request(
+            "POST",
+            base_url.rstrip("/") + "/api/v1/fleet/queries",
+            token=token,
+            body=body,
+        )
+        if status in {200, 201}:
+            print(f"created query {name}")
+            created += 1
+            continue
+        if status == 409:
+            print(f"query {name} already exists")
+            skipped += 1
+            continue
+        raise SystemExit(f"failed to create query {name} ({status}): {response}")
+    print(f"applied queries created={created} skipped={skipped}")
+
+
+def create_label(base_url: str, token: str, label: dict[str, Any]) -> None:
+    name = str(label["name"])
+    body = {
+        "name": name,
+        "description": label.get("description", ""),
+        "query": label.get("query", ""),
+        "platform": label.get("platform", ""),
+        "label_membership_type": label.get("label_membership_type", "dynamic"),
+    }
+    status, response = http_request(
+        "POST",
+        base_url.rstrip("/") + "/api/v1/fleet/labels",
+        token=token,
+        body=body,
     )
-    if status not in {200, 201, 202}:
-        raise SystemExit(f"failed to apply queries ({status}): {response}")
-    print(f"applied {len(queries)} queries")
+    if status in {200, 201, 409}:
+        if status == 409:
+            print(f"label {name} already exists")
+        else:
+            print(f"created label {name}")
+        return
+    raise SystemExit(f"failed to create label {name} ({status}): {response}")
 
 
 def apply_labels(base_url: str, token: str, labels: list[dict[str, Any]]) -> None:
+    current = list_named_resources(base_url, token, "/api/v1/fleet/labels", "labels")
     status, response = post_first_success(
         base_url.rstrip("/") + "/api/v1/fleet/spec/labels",
         token,
@@ -360,8 +432,18 @@ def apply_labels(base_url: str, token: str, labels: list[dict[str, Any]]) -> Non
             {"labels": labels},
         ],
     )
-    if status not in {200, 201, 202}:
+    if status in {200, 201, 202}:
+        print(f"applied {len(labels)} labels")
+        return
+    if status not in {400, 403}:
         raise SystemExit(f"failed to apply labels ({status}): {response}")
+    print(f"spec labels endpoint returned {status}, creating labels individually")
+    for label in labels:
+        name = str(label["name"])
+        if name in current:
+            print(f"label {name} already exists")
+            continue
+        create_label(base_url, token, label)
     print(f"applied {len(labels)} labels")
 
 
@@ -387,7 +469,6 @@ def apply_policies(base_url: str, token: str, policies: list[dict[str, Any]]) ->
             "description": policy.get("description", ""),
             "resolution": policy.get("resolution", ""),
             "platform": policy.get("platform", ""),
-            "critical": bool(policy.get("critical", False)),
         }
         if name in current:
             policy_id = current[name]["id"]

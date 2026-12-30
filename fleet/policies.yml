@@ -6,7 +6,6 @@
     resolution: Stop sshd or set PermitRootLogin no after confirming remote access uses a named account.
     query: SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM processes WHERE name = 'sshd');
     platform: linux
-    critical: false
 
 - apiVersion: v1
   kind: policy
@@ -16,7 +15,6 @@
     resolution: Upgrade the host kernel to a supported 5.x or newer release.
     query: SELECT 1 FROM kernel_info WHERE CAST(SUBSTR(version, 1, INSTR(version, '.') - 1) AS INTEGER) >= 5;
     platform: linux
-    critical: true
 
 - apiVersion: v1
   kind: policy
@@ -26,7 +24,6 @@
     resolution: Remount /tmp with noexec, or restore mode 1777 with the sticky bit.
     query: SELECT 1 FROM file f LEFT JOIN mounts m ON m.path = '/tmp' WHERE f.path = '/tmp' AND (m.flags LIKE '%noexec%' OR f.mode IN ('1777', '01777'));
     platform: linux
-    critical: false
 
 - apiVersion: v1
   kind: policy
@@ -36,4 +33,3 @@
     resolution: Install unattended-upgrades or confirm the host package manager is apt.
     query: SELECT 1 FROM deb_packages WHERE name IN ('unattended-upgrades', 'apt') LIMIT 1;
     platform: linux
-    critical: false

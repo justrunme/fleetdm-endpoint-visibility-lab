@@ -62,6 +62,7 @@ def test_fleet_spec_documents(filename: str, expected_kind: str) -> None:
         if expected_kind == "policy":
             assert spec.get("description")
             assert spec.get("resolution")
+            assert spec.get("critical") in {None, False}
         if expected_kind == "query":
             assert spec.get("description")
             assert isinstance(spec.get("interval"), int)
@@ -210,6 +211,14 @@ def test_export_cli_mock_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert inventory["counts"]["hosts"] == 2
     assert inventory["counts"]["policies"] == 2
     assert (output_dir / "inventory.md").is_file()
+
+
+def test_bootstrap_omits_premium_policy_flag_and_uses_query_api() -> None:
+    source = (SCRIPTS_DIR / "bootstrap.py").read_text(encoding="utf-8")
+    assert '"critical"' not in source
+    assert "/api/v1/fleet/spec/queries" not in source
+    assert "/api/v1/fleet/queries" in source
+    assert "/api/v1/fleet/labels" in source
 
 
 def test_extract_enroll_secret_shapes() -> None:
