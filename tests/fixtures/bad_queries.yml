@@ -1,0 +1,25 @@
+- apiVersion: v1
+  kind: query
+  spec:
+    name: missing_query_text
+    description: Spec is missing the query field.
+    platform: linux
+    interval: 3600
+
+- apiVersion: v1
+  kind: query
+  spec:
+    name: unknown_table_inventory
+    description: Query a table that osquery does not publish.
+    query: SELECT name FROM definitely_not_an_osquery_table;
+    platform: linux
+    interval: 3600
+
+- apiVersion: v1
+  kind: query
+  spec:
+    name: launchd_on_linux
+    description: macOS launchd table declared for Linux hosts.
+    query: SELECT name, path, program FROM launchd;
+    platform: linux
+    interval: 3600
