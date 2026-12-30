@@ -1,0 +1,32 @@
+{
+  "hosts": [
+    {
+      "id": 1,
+      "hostname": "lab-osquery-agent",
+      "uuid": "11111111-2222-3333-4444-555555555555",
+      "platform": "ubuntu",
+      "os_version": "Ubuntu 22.04.5 LTS",
+      "hardware_serial": "lab-serial-001",
+      "status": "online",
+      "seen_time": "2026-01-15T12:00:00Z",
+      "labels": [
+        {"id": 10, "name": "linux_hosts"},
+        {"id": 11, "name": "lab_endpoints"},
+        {"id": 12, "name": "owner_platform_infra"}
+      ]
+    },
+    {
+      "id": 2,
+      "hostname": "unmapped-host",
+      "uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "platform": "ubuntu",
+      "os_version": "Ubuntu 22.04.5 LTS",
+      "hardware_serial": "lab-serial-002",
+      "status": "online",
+      "seen_time": "2026-01-15T12:01:00Z",
+      "labels": [
+        {"id": 10, "name": "linux_hosts"}
+      ]
+    }
+  ]
+}

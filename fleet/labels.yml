@@ -1,0 +1,26 @@
+- apiVersion: v1
+  kind: label
+  spec:
+    name: linux_hosts
+    description: Hosts whose osquery platform is a Linux distribution.
+    query: SELECT 1 FROM os_version WHERE platform IN ('ubuntu', 'debian', 'rhel', 'centos', 'amzn', 'ol', 'sles', 'opensuse', 'fedora') OR platform_like IN ('debian', 'rhel', 'fedora');
+    platform: linux
+    label_membership_type: dynamic
+
+- apiVersion: v1
+  kind: label
+  spec:
+    name: lab_endpoints
+    description: Lab endpoints marked by the local agent image.
+    query: SELECT 1 FROM file WHERE path = '/etc/infra-lab-endpoint';
+    platform: linux
+    label_membership_type: dynamic
+
+- apiVersion: v1
+  kind: label
+  spec:
+    name: owner_platform_infra
+    description: Endpoints owned by the platform infrastructure team in this lab.
+    query: SELECT 1 FROM file WHERE path = '/etc/infra-lab-endpoint' AND directory = '/etc';
+    platform: linux
+    label_membership_type: dynamic

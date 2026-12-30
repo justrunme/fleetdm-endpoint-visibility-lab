@@ -1,0 +1,26 @@
+{
+  "policies": [
+    {
+      "id": 1,
+      "name": "root_ssh_disabled",
+      "query": "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM processes WHERE name = 'sshd');",
+      "description": "Pass when the SSH daemon is not running on the host.",
+      "resolution": "Stop sshd or set PermitRootLogin no after confirming remote access uses a named account.",
+      "platform": "linux",
+      "critical": false,
+      "passing_host_count": 1,
+      "failing_host_count": 0
+    },
+    {
+      "id": 2,
+      "name": "kernel_version_check",
+      "query": "SELECT 1 FROM kernel_info WHERE CAST(SUBSTR(version, 1, INSTR(version, '.') - 1) AS INTEGER) >= 5;",
+      "description": "Pass when the running kernel major version is 5 or newer.",
+      "resolution": "Upgrade the host kernel to a supported 5.x or newer release.",
+      "platform": "linux",
+      "critical": true,
+      "passing_host_count": 1,
+      "failing_host_count": 0
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: python -m pytest tests/ -q
+
+      - name: Validate compose file
+        run: docker compose config -q
+
+  smoke:
+    runs-on: ubuntu-latest
+    needs: lint-unit
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run live smoke test
+        run: bash scripts/smoke.sh
+
+      - name: Upload inventory artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleet-inventory
+          path: |
+            output/inventory.json
+            output/inventory.md
+          if-no-files-found: warn
+
+      - name: Print summary counts
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("output/inventory.json")
+          if not path.is_file():
+              print("inventory.json was not produced")
+              raise SystemExit(0)
+          inventory = json.loads(path.read_text(encoding="utf-8"))
+          counts = inventory.get("counts", {})
+          print(
+              "summary hosts={hosts} policies={policies} queries={queries}".format(
+                  hosts=counts.get("hosts", 0),
+                  policies=counts.get("policies", 0),
+                  queries=counts.get("queries", 0),
+              )
+          )
+          PY

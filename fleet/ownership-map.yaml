@@ -1,0 +1,27 @@
+defaults:
+  owner_team: platform-infra
+  service_tier: lab
+  cluster_domain: infra-lab.local
+  escalation_channel: platform-infra-lab
+hosts:
+  lab-osquery-agent:
+    owner_team: platform-infra
+    service_tier: lab
+    cluster_domain: infra-lab.local
+    escalation_channel: platform-infra-lab
+labels:
+  owner_platform_infra:
+    owner_team: platform-infra
+    service_tier: lab
+    cluster_domain: infra-lab.local
+    escalation_channel: platform-infra-lab
+  lab_endpoints:
+    owner_team: platform-infra
+    service_tier: lab
+    cluster_domain: infra-lab.local
+    escalation_channel: platform-infra-lab
+  linux_hosts:
+    owner_team: platform-infra
+    service_tier: lab
+    cluster_domain: infra-lab.local
+    escalation_channel: platform-infra-lab

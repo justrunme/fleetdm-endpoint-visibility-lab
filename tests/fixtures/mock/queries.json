@@ -1,0 +1,20 @@
+{
+  "queries": [
+    {
+      "id": 1,
+      "name": "os_inventory",
+      "query": "SELECT name, version, major, minor, patch, platform, platform_like, arch, codename FROM os_version;",
+      "description": "Collect operating system name, version, platform, and architecture.",
+      "platform": "linux",
+      "interval": 3600
+    },
+    {
+      "id": 2,
+      "name": "listening_ports_inventory",
+      "query": "SELECT DISTINCT lp.port, lp.protocol, lp.address, lp.family, lp.pid, p.name, p.path, p.cmdline FROM listening_ports lp LEFT JOIN processes p ON lp.pid = p.pid WHERE lp.port != 0;",
+      "description": "List listening sockets with owning process name and path.",
+      "platform": "linux",
+      "interval": 3600
+    }
+  ]
+}

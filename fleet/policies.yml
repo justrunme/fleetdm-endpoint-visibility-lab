@@ -1,0 +1,39 @@
+- apiVersion: v1
+  kind: policy
+  spec:
+    name: root_ssh_disabled
+    description: Pass when the SSH daemon is not running on the host.
+    resolution: Stop sshd or set PermitRootLogin no after confirming remote access uses a named account.
+    query: SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM processes WHERE name = 'sshd');
+    platform: linux
+    critical: false
+
+- apiVersion: v1
+  kind: policy
+  spec:
+    name: kernel_version_check
+    description: Pass when the running kernel major version is 5 or newer.
+    resolution: Upgrade the host kernel to a supported 5.x or newer release.
+    query: SELECT 1 FROM kernel_info WHERE CAST(SUBSTR(version, 1, INSTR(version, '.') - 1) AS INTEGER) >= 5;
+    platform: linux
+    critical: true
+
+- apiVersion: v1
+  kind: policy
+  spec:
+    name: tmp_noexec_or_permissions
+    description: Pass when /tmp is mounted noexec or has sticky world-writable permissions.
+    resolution: Remount /tmp with noexec, or restore mode 1777 with the sticky bit.
+    query: SELECT 1 FROM file f LEFT JOIN mounts m ON m.path = '/tmp' WHERE f.path = '/tmp' AND (m.flags LIKE '%noexec%' OR f.mode IN ('1777', '01777'));
+    platform: linux
+    critical: false
+
+- apiVersion: v1
+  kind: policy
+  spec:
+    name: unattended_upgrades_or_pkg_manager
+    description: Pass when unattended-upgrades or apt is present in the Debian package database.
+    resolution: Install unattended-upgrades or confirm the host package manager is apt.
+    query: SELECT 1 FROM deb_packages WHERE name IN ('unattended-upgrades', 'apt') LIMIT 1;
+    platform: linux
+    critical: false

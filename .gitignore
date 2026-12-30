@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+
+# Lab runtime artifacts
+output/
+secrets/enroll_secret
+*.log
+
+# Local environment
+.env
+.env.*
+
+# Editor and OS
+.DS_Store
+.idea/
+.vscode/
+*~
