@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from osquery_ci import __version__
-from osquery_ci.validator import Finding, Report
-
+from osquery_ci.models import Finding, ValidationReport
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 RULE_HELP = {
@@ -50,7 +50,7 @@ def _fmt_rows(value: int | None) -> str:
     return str(value)
 
 
-def format_table(report: Report) -> str:
+def format_table(report: ValidationReport) -> str:
     summary = report.summary()
     lines = [
         "osquery-ci findings",
@@ -108,7 +108,7 @@ def format_table(report: Report) -> str:
     return "\n".join(lines)
 
 
-def format_json(report: Report) -> str:
+def format_json(report: ValidationReport) -> str:
     payload: dict[str, Any] = {
         "summary": report.summary(),
         "timings": [item.to_dict() for item in report.timings],
@@ -126,7 +126,7 @@ def _sarif_level(severity: str) -> str:
 
 
 def _rule_index(findings: list[Finding]) -> list[dict[str, Any]]:
-    rules = []
+    rules: list[dict[str, Any]] = []
     seen: set[str] = set()
     for rule_id, help_text in RULE_HELP.items():
         seen.add(rule_id)
@@ -156,7 +156,7 @@ def _rule_index(findings: list[Finding]) -> list[dict[str, Any]]:
     return rules
 
 
-def format_sarif(report: Report) -> str:
+def format_sarif(report: ValidationReport) -> str:
     results = []
     for finding in report.findings:
         results.append(
@@ -200,7 +200,7 @@ def format_sarif(report: Report) -> str:
     return json.dumps(payload, indent=2) + "\n"
 
 
-FORMATTERS = {
+FORMATTERS: dict[str, Callable[[ValidationReport], str]] = {
     "table": format_table,
     "json": format_json,
     "sarif": format_sarif,

@@ -1,0 +1,5 @@
+name: gitops_listening_ports
+description: List listening sockets with the owning process name.
+query: SELECT DISTINCT lp.port, lp.protocol, lp.address, p.name FROM listening_ports lp LEFT JOIN processes p ON lp.pid = p.pid WHERE lp.port != 0;
+platform: linux,darwin,windows
+interval: 3600

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from osquery_ci import __version__
 from osquery_ci.formatters import FORMATTERS
+from osquery_ci.models import ValidationReport
 from osquery_ci.schema import SchemaError
 from osquery_ci.validator import default_run_osqueryi, validate_paths
 
@@ -89,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _should_fail(report, fail_on: str) -> bool:
+def _should_fail(report: ValidationReport, fail_on: str) -> bool:
     if report.error_count:
         return True
     return fail_on == "warning" and report.warning_count > 0

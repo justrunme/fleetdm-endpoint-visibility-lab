@@ -1,4 +1,4 @@
-"""Parse FleetDM YAML and validate osquery SQL against a table schema."""
+"""Validate Fleet specs, extract SQL tables, and run osqueryi on the current OS."""
 
 from __future__ import annotations
 
@@ -9,17 +9,20 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-import yaml
+from osquery_ci.models import (
+    KNOWN_PLATFORMS,
+    Finding,
+    QuerySpec,
+    RuntimeResult,
+    ValidationReport,
+)
+from osquery_ci.parser import SPEC_KINDS, parse_paths
+from osquery_ci.schema import SchemaCatalog, load_schema
 
-from osquery_ci.schema import KNOWN_PLATFORMS, load_schema
-
-
-SPEC_KINDS = {"query", "policy", "label"}
-YAML_SUFFIXES = {".yml", ".yaml"}
 SELECT_PREFIX = re.compile(r"^(?:with\b[\s\S]+)?select\b", re.IGNORECASE)
 SQL_KEYWORDS = {
     "select",
@@ -105,89 +108,6 @@ SQL_KEYWORDS = {
 FUNCTION_FROM = {"extract", "substring", "trim", "overlay"}
 
 
-@dataclass
-class Finding:
-    rule: str
-    severity: str
-    message: str
-    path: str
-    line: int
-    spec_name: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "rule": self.rule,
-            "severity": self.severity,
-            "message": self.message,
-            "path": self.path,
-            "line": self.line,
-            "spec_name": self.spec_name,
-        }
-
-
-@dataclass
-class QueryTiming:
-    name: str
-    path: str
-    status: str
-    runtime_ms: float | None = None
-    rows: int | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "path": self.path,
-            "status": self.status,
-            "runtime_ms": self.runtime_ms,
-            "rows": self.rows,
-        }
-
-
-@dataclass
-class ParsedSpec:
-    path: str
-    line: int
-    query_line: int
-    document: dict[str, Any]
-    kind: str
-    name: str
-    query: str
-    platform: str
-    interval: Any
-    critical: Any
-
-
-@dataclass
-class Report:
-    findings: list[Finding] = field(default_factory=list)
-    timings: list[QueryTiming] = field(default_factory=list)
-    specs_checked: int = 0
-    files_checked: int = 0
-    schema_tables: int = 0
-    osqueryi: str | None = None
-    executed: bool = False
-
-    @property
-    def error_count(self) -> int:
-        return sum(1 for item in self.findings if item.severity == "error")
-
-    @property
-    def warning_count(self) -> int:
-        return sum(1 for item in self.findings if item.severity == "warning")
-
-    def summary(self) -> dict[str, Any]:
-        return {
-            "specs_checked": self.specs_checked,
-            "files_checked": self.files_checked,
-            "schema_tables": self.schema_tables,
-            "findings": len(self.findings),
-            "errors": self.error_count,
-            "warnings": self.warning_count,
-            "executed": self.executed,
-            "osqueryi": self.osqueryi,
-        }
-
-
 def strip_sql_comments(sql: str) -> str:
     result: list[str] = []
     index = 0
@@ -253,7 +173,7 @@ def tokenize_sql(sql: str) -> list[str]:
             continue
         if char == "`":
             index += 1
-            ident = []
+            ident: list[str] = []
             while index < length and sql[index] != "`":
                 ident.append(sql[index])
                 index += 1
@@ -299,18 +219,6 @@ def _skip_balanced(tokens: list[str], index: int) -> int:
     return index
 
 
-def _consume_alias(tokens: list[str], index: int) -> int:
-    if index < len(tokens) and tokens[index].lower() == "as":
-        index += 1
-        ident, index = _read_table_name(tokens, index)
-        return index
-    if index < len(tokens):
-        lowered = tokens[index].lower()
-        if lowered not in SQL_KEYWORDS and tokens[index] not in {",", ".", "(", ")", ";"}:
-            return index + 1
-    return index
-
-
 def _read_table_name(tokens: list[str], index: int) -> tuple[str | None, int]:
     if index >= len(tokens):
         return None, index
@@ -335,6 +243,18 @@ def _read_table_name(tokens: list[str], index: int) -> tuple[str | None, int]:
         name = next_name
         index = next_index
     return name, index
+
+
+def _consume_alias(tokens: list[str], index: int) -> int:
+    if index < len(tokens) and tokens[index].lower() == "as":
+        index += 1
+        _, index = _read_table_name(tokens, index)
+        return index
+    if index < len(tokens):
+        lowered = tokens[index].lower()
+        if lowered not in SQL_KEYWORDS and tokens[index] not in {",", ".", "(", ")", ";"}:
+            return index + 1
+    return index
 
 
 def _parse_table_ref(tokens: list[str], index: int) -> tuple[str | None, int]:
@@ -406,8 +326,6 @@ def extract_tables(sql: str) -> list[str]:
             if previous in FUNCTION_FROM:
                 index += 1
                 continue
-            # Parse table names here, then keep scanning so FROM inside
-            # subqueries is still visited by this loop.
             tables, _ = _parse_from_list(tokens, index + 1)
             for name in tables:
                 if name not in cte_names and name not in seen:
@@ -416,10 +334,10 @@ def extract_tables(sql: str) -> list[str]:
             index += 1
             continue
         if lowered == "join":
-            name, _ = _parse_table_ref(tokens, index + 1)
-            if name and name not in cte_names and name not in seen:
-                seen.add(name)
-                found.append(name)
+            join_name, _ = _parse_table_ref(tokens, index + 1)
+            if join_name and join_name not in cte_names and join_name not in seen:
+                seen.add(join_name)
+                found.append(join_name)
             index += 1
             continue
         index += 1
@@ -447,10 +365,6 @@ def declared_platforms(value: Any) -> set[str]:
     return platforms or set(KNOWN_PLATFORMS)
 
 
-def linux_compatible(value: Any) -> bool:
-    return "linux" in declared_platforms(value)
-
-
 def query_starts_with_select(query: str) -> bool:
     cleaned = strip_sql_comments(query).strip()
     if cleaned.endswith(";"):
@@ -458,17 +372,26 @@ def query_starts_with_select(query: str) -> bool:
     return bool(SELECT_PREFIX.match(cleaned))
 
 
-def _node_line(node: yaml.Node | None, default: int = 1) -> int:
-    if node is None or node.start_mark is None:
-        return default
-    return int(node.start_mark.line) + 1
+def current_runner_os() -> str:
+    if sys.platform.startswith("linux"):
+        return "linux"
+    if sys.platform == "darwin":
+        return "darwin"
+    if sys.platform.startswith("win"):
+        return "windows"
+    return sys.platform
 
 
-def _mapping_value_node(node: yaml.MappingNode, key: str) -> yaml.Node | None:
-    for key_node, value_node in node.value:
-        if getattr(key_node, "value", None) == key:
-            return value_node
-    return None
+def runner_compatible(spec: QuerySpec, schema: SchemaCatalog, runner_os: str) -> bool:
+    if runner_os not in KNOWN_PLATFORMS:
+        return False
+    if runner_os not in declared_platforms(spec.platform):
+        return False
+    for table in extract_tables(spec.query):
+        supported = schema.platforms_for(table)
+        if supported is None or runner_os not in supported:
+            return False
+    return True
 
 
 def _as_bool(value: Any) -> bool | None:
@@ -477,178 +400,6 @@ def _as_bool(value: Any) -> bool | None:
     if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
         return value.strip().lower() == "true"
     return None
-
-
-def _spec_from_mapping(
-    path: str,
-    mapping: dict[str, Any],
-    node: yaml.MappingNode | None,
-) -> ParsedSpec:
-    spec = mapping.get("spec") if isinstance(mapping.get("spec"), dict) else {}
-    kind = str(mapping.get("kind") or "").strip().lower()
-    name = str(spec.get("name") or "").strip() if isinstance(spec, dict) else ""
-    query = spec.get("query") if isinstance(spec, dict) else None
-    query_text = query if isinstance(query, str) else ("" if query is None else str(query))
-    line = _node_line(node)
-    query_line = line
-    if isinstance(node, yaml.MappingNode):
-        spec_node = _mapping_value_node(node, "spec")
-        if isinstance(spec_node, yaml.MappingNode):
-            query_node = _mapping_value_node(spec_node, "query")
-            name_node = _mapping_value_node(spec_node, "name")
-            if query_node is not None:
-                query_line = _node_line(query_node, line)
-            elif name_node is not None:
-                query_line = _node_line(name_node, line)
-            else:
-                query_line = _node_line(spec_node, line)
-    platform = spec.get("platform", "") if isinstance(spec, dict) else ""
-    interval = spec.get("interval") if isinstance(spec, dict) else None
-    critical = spec.get("critical") if isinstance(spec, dict) else None
-    return ParsedSpec(
-        path=path,
-        line=line,
-        query_line=query_line,
-        document=mapping,
-        kind=kind,
-        name=name,
-        query=query_text,
-        platform="" if platform is None else platform,
-        interval=interval,
-        critical=critical,
-    )
-
-
-def _looks_like_spec(document: Any) -> bool:
-    if not isinstance(document, dict):
-        return False
-    return "apiVersion" in document or "kind" in document or "spec" in document
-
-
-def parse_yaml_file(path: Path, skip_non_specs: bool = False) -> tuple[list[ParsedSpec], list[Finding]]:
-    findings: list[Finding] = []
-    specs: list[ParsedSpec] = []
-    relative = str(path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        findings.append(
-            Finding(
-                rule="YAML_SCHEMA_INVALID",
-                severity="error",
-                message=f"unable to read {path}: {exc}",
-                path=relative,
-                line=1,
-            )
-        )
-        return specs, findings
-
-    try:
-        nodes = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
-        documents = list(yaml.safe_load_all(text))
-    except yaml.YAMLError as exc:
-        line = 1
-        mark = getattr(exc, "problem_mark", None)
-        if mark is not None:
-            line = int(mark.line) + 1
-        findings.append(
-            Finding(
-                rule="YAML_SCHEMA_INVALID",
-                severity="error",
-                message=f"YAML parse error: {exc}",
-                path=relative,
-                line=line,
-            )
-        )
-        return specs, findings
-
-    if not documents or all(document is None for document in documents):
-        if skip_non_specs:
-            return specs, findings
-        findings.append(
-            Finding(
-                rule="YAML_SCHEMA_INVALID",
-                severity="error",
-                message="YAML file is empty",
-                path=relative,
-                line=1,
-            )
-        )
-        return specs, findings
-
-    for document, node in zip(documents, nodes):
-        if document is None:
-            continue
-        items: list[tuple[Any, yaml.Node | None]]
-        if isinstance(document, list):
-            seq_nodes = node.value if isinstance(node, yaml.SequenceNode) else []
-            items = []
-            for index, item in enumerate(document):
-                item_node = seq_nodes[index] if index < len(seq_nodes) else None
-                items.append((item, item_node))
-        elif isinstance(document, dict):
-            if skip_non_specs and not _looks_like_spec(document):
-                continue
-            items = [(document, node)]
-        else:
-            if skip_non_specs:
-                continue
-            findings.append(
-                Finding(
-                    rule="YAML_SCHEMA_INVALID",
-                    severity="error",
-                    message="YAML document must be a mapping or a list of mappings",
-                    path=relative,
-                    line=_node_line(node),
-                )
-            )
-            continue
-
-        for item, item_node in items:
-            if not isinstance(item, dict):
-                findings.append(
-                    Finding(
-                        rule="YAML_SCHEMA_INVALID",
-                        severity="error",
-                        message="spec entry must be a mapping",
-                        path=relative,
-                        line=_node_line(item_node),
-                    )
-                )
-                continue
-            if skip_non_specs and not _looks_like_spec(item):
-                continue
-            mapping_node = item_node if isinstance(item_node, yaml.MappingNode) else None
-            specs.append(_spec_from_mapping(relative, item, mapping_node))
-    return specs, findings
-
-
-def collect_yaml_files(paths: Iterable[str | Path]) -> list[Path]:
-    files: list[Path] = []
-    seen: set[Path] = set()
-    for raw in paths:
-        path = Path(raw)
-        if path.is_file():
-            resolved = path.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                files.append(path)
-            continue
-        if path.is_dir():
-            for candidate in sorted(path.rglob("*")):
-                if not candidate.is_file():
-                    continue
-                if candidate.suffix.lower() not in YAML_SUFFIXES:
-                    continue
-                if any(part.startswith(".") for part in candidate.relative_to(path).parts):
-                    continue
-                resolved = candidate.resolve()
-                if resolved not in seen:
-                    seen.add(resolved)
-                    files.append(candidate)
-            continue
-        raise FileNotFoundError(f"path not found: {path}")
-    return files
 
 
 def _interval_is_negative(value: Any) -> bool:
@@ -661,15 +412,12 @@ def _interval_is_negative(value: Any) -> bool:
 
 
 def validate_spec_schema(
-    spec: ParsedSpec,
+    spec: QuerySpec,
     oss_only: bool,
-    seen_names: dict[tuple[str, str], ParsedSpec],
+    seen_names: dict[tuple[str, str], QuerySpec],
 ) -> list[Finding]:
     findings: list[Finding] = []
     document = spec.document
-    api_version = document.get("apiVersion")
-    kind_raw = document.get("kind")
-    spec_block = document.get("spec")
 
     def add(message: str, line: int | None = None) -> None:
         findings.append(
@@ -683,24 +431,36 @@ def validate_spec_schema(
             )
         )
 
-    if not api_version:
-        add("missing apiVersion")
-    elif str(api_version) != "v1":
-        add(f"unsupported apiVersion {api_version}")
-    if not kind_raw:
-        add("missing kind")
-    elif spec.kind not in SPEC_KINDS:
-        add(f"unsupported kind {kind_raw}")
-    if not isinstance(spec_block, dict):
-        add("missing spec")
-        return findings
+    if spec.source_format == "v1":
+        api_version = document.get("apiVersion")
+        kind_raw = document.get("kind")
+        spec_block = document.get("spec")
+        if not api_version:
+            add("missing apiVersion")
+        elif str(api_version) != "v1":
+            add(f"unsupported apiVersion {api_version}")
+        if not kind_raw:
+            add("missing kind")
+        elif spec.kind not in SPEC_KINDS:
+            add(f"unsupported kind {kind_raw}")
+        if not isinstance(spec_block, dict):
+            add("missing spec")
+            return findings
+        query_value = spec_block.get("query")
+    else:
+        if spec.kind not in SPEC_KINDS:
+            add(f"unsupported kind {spec.kind}")
+        query_value = document.get("query")
+
     if not spec.name:
-        add("missing spec.name")
-    query_value = spec_block.get("query")
+        add("missing spec.name" if spec.source_format == "v1" else "missing name")
     if query_value is None or (isinstance(query_value, str) and not query_value.strip()):
-        add("missing spec.query", spec.query_line)
+        add("missing spec.query" if spec.source_format == "v1" else "missing query", spec.query_line)
     elif not isinstance(query_value, str):
-        add("spec.query must be a string", spec.query_line)
+        add(
+            "spec.query must be a string" if spec.source_format == "v1" else "query must be a string",
+            spec.query_line,
+        )
     elif not query_starts_with_select(spec.query):
         add("query must be a SELECT statement", spec.query_line)
     if _interval_is_negative(spec.interval):
@@ -719,17 +479,14 @@ def validate_spec_schema(
     return findings
 
 
-def validate_tables(
-    spec: ParsedSpec,
-    schema: dict[str, tuple[str, ...]],
-) -> list[Finding]:
+def validate_tables(spec: QuerySpec, schema: SchemaCatalog) -> list[Finding]:
     findings: list[Finding] = []
     if not spec.query.strip():
         return findings
     tables = extract_tables(spec.query)
     platforms = declared_platforms(spec.platform)
     for table in tables:
-        supported = schema.get(table)
+        supported = schema.platforms_for(table)
         if supported is None:
             findings.append(
                 Finding(
@@ -763,19 +520,30 @@ def validate_tables(
 def find_osqueryi(explicit: str | None = None) -> str | None:
     if explicit:
         path = Path(explicit)
-        if path.is_file() and os.access(path, os.X_OK):
+        if path.is_file():
             return str(path)
-        found = shutil.which(explicit)
+        return shutil.which(explicit)
+    found = shutil.which("osqueryi")
+    if found:
         return found
-    return shutil.which("osqueryi")
+    if current_runner_os() == "windows":
+        program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        chocolatey = Path(os.environ.get("ChocolateyInstall", r"C:\ProgramData\chocolatey"))
+        for candidate in (
+            program_files / "osquery" / "osqueryi.exe",
+            chocolatey / "bin" / "osqueryi.exe",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
 def default_run_osqueryi(explicit: str | None, no_exec: bool) -> bool:
     if no_exec:
         return False
-    if explicit:
-        return find_osqueryi(explicit) is not None
-    return find_osqueryi() is not None and sys.platform.startswith("linux")
+    if find_osqueryi(explicit) is None:
+        return False
+    return current_runner_os() in KNOWN_PLATFORMS
 
 
 def run_osqueryi_query(
@@ -824,53 +592,40 @@ def validate_paths(
     osqueryi: str | None = None,
     max_ms: float = 500,
     timeout: float = 30,
-) -> Report:
+) -> ValidationReport:
     schema = load_schema(schema_path)
-    report = Report(schema_tables=len(schema))
-    path_list = [str(item) for item in paths]
-    files = collect_yaml_files(path_list)
-    explicit_files = {str(Path(item).resolve()) for item in path_list if Path(item).is_file()}
-    report.files_checked = len(files)
-
-    parsed: list[ParsedSpec] = []
-    for file_path in files:
-        skip_non_specs = str(file_path.resolve()) not in explicit_files
-        specs, findings = parse_yaml_file(file_path, skip_non_specs=skip_non_specs)
-        report.findings.extend(findings)
-        parsed.extend(specs)
-
+    runner_os = current_runner_os()
+    report = ValidationReport(schema_tables=schema.table_count, runner_os=runner_os)
+    parsed, parse_findings, files_checked = parse_paths(paths)
+    report.findings.extend(parse_findings)
+    report.files_checked = files_checked
     report.specs_checked = len(parsed)
-    seen_names: dict[tuple[str, str], ParsedSpec] = {}
+
+    seen_names: dict[tuple[str, str], QuerySpec] = {}
     binary = find_osqueryi(osqueryi) if run_osqueryi else None
     report.osqueryi = binary
     report.executed = bool(run_osqueryi and binary)
 
     for spec in parsed:
-        schema_findings = validate_spec_schema(spec, oss_only=oss_only, seen_names=seen_names)
-        report.findings.extend(schema_findings)
+        report.findings.extend(validate_spec_schema(spec, oss_only=oss_only, seen_names=seen_names))
         report.findings.extend(validate_tables(spec, schema))
 
         can_execute = (
             report.executed
             and spec.query.strip()
             and query_starts_with_select(spec.query)
-            and linux_compatible(spec.platform)
+            and runner_compatible(spec, schema, runner_os)
         )
-        if not report.executed:
+        if not report.executed or not can_execute:
             report.timings.append(
-                QueryTiming(name=spec.name or spec.path, path=spec.path, status="skipped")
-            )
-            continue
-        if not can_execute:
-            report.timings.append(
-                QueryTiming(name=spec.name or spec.path, path=spec.path, status="skipped")
+                RuntimeResult(name=spec.name or spec.path, path=spec.path, status="skipped")
             )
             continue
 
         ok, rows, runtime_ms, error = run_osqueryi_query(binary or "osqueryi", spec.query, timeout)
         status = "ok" if ok else "error"
         report.timings.append(
-            QueryTiming(
+            RuntimeResult(
                 name=spec.name or spec.path,
                 path=spec.path,
                 status=status,

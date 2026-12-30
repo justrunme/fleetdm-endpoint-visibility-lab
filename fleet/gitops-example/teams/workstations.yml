@@ -1,0 +1,22 @@
+name: Workstations
+
+queries:
+  - name: gitops_workstation_uptime
+    description: Record host uptime for workstation inventory.
+    query: SELECT days, hours, minutes, seconds, total_seconds FROM uptime;
+    interval: 3600
+    platform: linux,darwin,windows
+
+policies:
+  - name: gitops_workstation_osquery
+    description: Pass when osquery reports a version string.
+    resolution: Reinstall osquery if the version query returns no rows.
+    query: SELECT 1 FROM osquery_info WHERE version != '';
+    platform: linux,darwin,windows
+
+labels:
+  - name: gitops_workstation_hosts
+    description: Hosts that report a non-empty OS name.
+    query: SELECT 1 FROM os_version WHERE name != '';
+    platform: linux,darwin,windows
+    label_membership_type: dynamic
