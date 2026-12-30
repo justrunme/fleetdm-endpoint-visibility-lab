@@ -114,3 +114,37 @@ The composite GitHub Action ran against `fleet/`.
 ### Scope
 
 Live `osqueryi` execution runs on Linux (ubuntu-latest). macOS and Windows table references are validated statically against the embedded osquery platform schema.
+
+## v0.2.0 verification
+
+Verified GitHub Actions CI results for release v0.2.0 from 2026-12-30.
+
+- Release / PR: v0.2.0 (PR #3: https://github.com/justrunme/fleetdm-endpoint-visibility-lab/pull/3)
+- Date: 2026-12-30
+- Environment: GitHub Actions 3-OS matrix (ubuntu-latest, macos-latest, windows-latest) with native osqueryi, pinned osquery v5.14.1 synced table schema, plus Docker Compose FleetDM v4.58.0 lab
+- CI run: https://github.com/justrunme/fleetdm-endpoint-visibility-lab/actions/runs/52842856793
+
+### Environment
+
+- GitHub Actions 3-OS matrix: ubuntu-latest, macos-latest, windows-latest
+- Native osqueryi on each runner
+- Pinned osquery v5.14.1 synced table schema
+- Docker Compose FleetDM v4.58.0 lab
+
+### Jobs
+
+- `quality-and-unit`: success. Ruff passed, mypy passed across 8 source files, 34 pytest passed, wheel `osquery_ci-0.2.0-py3-none-any.whl` built.
+- `osquery-matrix` (ubuntu-latest): success in 33s.
+- `osquery-matrix` (macos-latest): success in 27s.
+- `osquery-matrix` (windows-latest): success in 39s.
+- `smoke`: success in 1m14s. Live FleetDM and osquery TLS enrollment completed.
+
+### Cross-platform native osqueryi execution
+
+- macOS runner executed `fleet/gitops-example/default.yml` (`gitops_os_inventory` ok, 311.0 ms, 1 row) and `fleet/platform-examples/macos.yml` (`macos_launchd_inventory` ok, 637.1 ms, 25 rows, triggered a `SLOW_QUERY` warning above `--max-ms 500`).
+- Windows runner executed `fleet/gitops-example/default.yml` (`gitops_os_inventory` ok, 255.5 ms, 1 row) and skipped macOS/Linux-only queries cleanly.
+- All 3 OS runners verified that `tests/fixtures/bad_queries.yml` failed with `PLATFORM_MISMATCH`, `UNKNOWN_TABLE`, and `YAML_SCHEMA_INVALID`.
+
+### Scope
+
+Table schema is generated from osquery v5.14.1 specs via `scripts/sync_osquery_schema.py`. Custom osquery extensions or newer osquery tables require passing `--schema` or re-running the sync script.
