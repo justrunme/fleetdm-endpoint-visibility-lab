@@ -1,6 +1,9 @@
 name: osquery-ci
 description: Validate FleetDM query, policy, and label YAML with osquery-ci
 author: justrunme
+branding:
+  icon: shield
+  color: green
 
 inputs:
   paths:
@@ -20,9 +23,17 @@ inputs:
     required: false
     default: osquery-ci.sarif
   install-osquery:
-    description: Install osquery on Ubuntu runners when osqueryi is missing
+    description: Install osquery when osqueryi is missing
     required: false
     default: "true"
+  oss-only:
+    description: Reject premium-only Fleet fields such as critical true
+    required: false
+    default: "true"
+  upload-sarif:
+    description: Upload the SARIF report with github/codeql-action/upload-sarif
+    required: false
+    default: "false"
 
 outputs:
   findings-count:
@@ -31,6 +42,9 @@ outputs:
   sarif-file:
     description: Path to the generated SARIF file
     value: ${{ steps.run.outputs.sarif-file }}
+  specs-checked:
+    description: Number of query, policy, and label specs checked
+    value: ${{ steps.run.outputs.specs-checked }}
 
 runs:
   using: composite
@@ -44,46 +58,82 @@ runs:
           osqueryi --version
           exit 0
         fi
-        if [ "$(uname -s)" != "Linux" ]; then
-          echo "osqueryi is not installed and automatic install is only supported on Linux" >&2
-          exit 1
-        fi
-        if command -v sudo >/dev/null 2>&1; then
-          SUDO=sudo
+        os_name="$(uname -s)"
+        if [ "${os_name}" = "Linux" ]; then
+          if command -v sudo >/dev/null 2>&1; then
+            SUDO=sudo
+          else
+            SUDO=
+          fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          curl -fsSL https://pkg.osquery.io/deb/pubkey.gpg \
+            | $SUDO gpg --dearmor -o /usr/share/keyrings/osquery-archive-keyring.gpg
+          echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/osquery-archive-keyring.gpg] https://pkg.osquery.io/deb deb main" \
+            | $SUDO tee /etc/apt/sources.list.d/osquery.list >/dev/null
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends osquery
+        elif [ "${os_name}" = "Darwin" ]; then
+          if ! command -v brew >/dev/null 2>&1; then
+            echo "Homebrew is required to install osquery on macOS" >&2
+            exit 1
+          fi
+          brew install --cask osquery || brew install osquery
         else
-          SUDO=
+          if ! command -v choco >/dev/null 2>&1; then
+            echo "Chocolatey is required to install osquery on Windows" >&2
+            exit 1
+          fi
+          choco install osquery -y --no-progress
+          export PATH="/c/Program Files/osquery:/c/ProgramData/chocolatey/bin:${PATH}"
         fi
-        $SUDO apt-get update
-        $SUDO apt-get install -y --no-install-recommends ca-certificates curl gnupg
-        curl -fsSL https://pkg.osquery.io/deb/pubkey.gpg \
-          | $SUDO gpg --dearmor -o /usr/share/keyrings/osquery-archive-keyring.gpg
-        echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/osquery-archive-keyring.gpg] https://pkg.osquery.io/deb deb main" \
-          | $SUDO tee /etc/apt/sources.list.d/osquery.list >/dev/null
-        $SUDO apt-get update
-        $SUDO apt-get install -y --no-install-recommends osquery
+        if ! command -v osqueryi >/dev/null 2>&1; then
+          if [ -x "/c/Program Files/osquery/osqueryi.exe" ]; then
+            export PATH="/c/Program Files/osquery:${PATH}"
+          fi
+        fi
         osqueryi --version
 
     - name: Install osquery-ci
       shell: bash
       run: |
         set -euo pipefail
-        python3 -m pip install --upgrade pip setuptools wheel
-        python3 -m pip install "${{ github.action_path }}"
+        if command -v python3 >/dev/null 2>&1; then
+          PYTHON=python3
+        elif command -v python >/dev/null 2>&1; then
+          PYTHON=python
+        else
+          echo "python is required" >&2
+          exit 1
+        fi
+        "${PYTHON}" -m pip install --upgrade pip setuptools wheel
+        "${PYTHON}" -m pip install "${{ github.action_path }}"
 
     - name: Run osquery-ci
       id: run
       shell: bash
       run: |
         set -euo pipefail
-        export PATH="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):${HOME}/.local/bin:${PATH}"
+        if command -v python3 >/dev/null 2>&1; then
+          PYTHON=python3
+        else
+          PYTHON=python
+        fi
+        export PATH="$("${PYTHON}" -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):${HOME}/.local/bin:/c/Program Files/osquery:${PATH}"
         command -v osquery-ci
         SARIF_FILE="${{ inputs.sarif-output }}"
         mkdir -p "$(dirname "${SARIF_FILE}")"
+        OSS_FLAG="--oss-only"
+        if [ "${{ inputs.oss-only }}" != "true" ]; then
+          OSS_FLAG="--no-oss-only"
+        fi
+        JSON_FILE="$(mktemp)"
         set +e
         osquery-ci \
           --paths "${{ inputs.paths }}" \
           --max-ms "${{ inputs.max-ms }}" \
           --fail-on "${{ inputs.fail-on }}" \
+          ${OSS_FLAG} \
           --format table
         STATUS=$?
         set -e
@@ -91,18 +141,41 @@ runs:
           --paths "${{ inputs.paths }}" \
           --max-ms "${{ inputs.max-ms }}" \
           --fail-on error \
+          ${OSS_FLAG} \
+          --format json \
+          --output "${JSON_FILE}" || true
+        osquery-ci \
+          --paths "${{ inputs.paths }}" \
+          --max-ms "${{ inputs.max-ms }}" \
+          --fail-on error \
+          ${OSS_FLAG} \
           --format sarif \
           --output "${SARIF_FILE}" || true
-        FINDINGS="$(python3 - "${SARIF_FILE}" <<'PY'
+        FINDINGS="$("${PYTHON}" - "${JSON_FILE}" <<'PY'
         import json
         import sys
         from pathlib import Path
 
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        results = payload.get("runs", [{}])[0].get("results", [])
-        print(len(results))
+        print(len(payload.get("findings", [])))
+        PY
+        )"
+        SPECS="$("${PYTHON}" - "${JSON_FILE}" <<'PY'
+        import json
+        import sys
+        from pathlib import Path
+
+        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        print(payload.get("summary", {}).get("specs_checked", 0))
         PY
         )"
         echo "findings-count=${FINDINGS}" >> "${GITHUB_OUTPUT}"
         echo "sarif-file=${SARIF_FILE}" >> "${GITHUB_OUTPUT}"
+        echo "specs-checked=${SPECS}" >> "${GITHUB_OUTPUT}"
         exit "${STATUS}"
+
+    - name: Upload SARIF
+      if: ${{ inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.run.outputs.sarif-file }}

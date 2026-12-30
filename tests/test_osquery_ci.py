@@ -14,10 +14,15 @@ from osquery_ci.formatters import format_json, format_sarif, format_table
 from osquery_ci.schema import load_schema, table_count
 from osquery_ci.validator import extract_tables, validate_paths
 
-
 ROOT = Path(__file__).resolve().parent.parent
 FLEET_DIR = ROOT / "fleet"
+LAB_SPECS = [
+    FLEET_DIR / "queries.yml",
+    FLEET_DIR / "policies.yml",
+    FLEET_DIR / "labels.yml",
+]
 BAD_QUERIES = ROOT / "tests" / "fixtures" / "bad_queries.yml"
+ALL_PLATFORMS = "linux,darwin,windows"
 
 
 def write_osqueryi(path: Path, body: str) -> Path:
@@ -28,7 +33,7 @@ def write_osqueryi(path: Path, body: str) -> Path:
 
 def test_embedded_schema_has_core_tables() -> None:
     schema = load_schema()
-    assert table_count(schema) >= 80
+    assert table_count(schema) >= 100
     for name in (
         "os_version",
         "system_info",
@@ -77,9 +82,10 @@ def test_embedded_schema_has_core_tables() -> None:
         "docker_images",
     ):
         assert name in schema, name
-    assert schema["launchd"] == ("darwin",)
-    assert schema["registry"] == ("windows",)
-    assert "linux" in schema["deb_packages"]
+    assert schema.platforms_for("launchd") == ("darwin",)
+    assert schema.platforms_for("registry") == ("windows",)
+    deb = schema.platforms_for("deb_packages")
+    assert deb is not None and "linux" in deb
 
 
 def test_custom_schema_file(tmp_path: Path) -> None:
@@ -89,7 +95,7 @@ def test_custom_schema_file(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     schema = load_schema(schema_path)
-    assert set(schema) == {"os_version"}
+    assert set(schema.tables) == {"os_version"}
 
 
 def test_extract_tables_handles_joins_aliases_and_ctes() -> None:
@@ -126,10 +132,16 @@ def test_extract_tables_handles_joins_aliases_and_ctes() -> None:
 
 
 def test_lab_fleet_specs_pass_without_exec() -> None:
-    report = validate_paths([FLEET_DIR], run_osqueryi=False, oss_only=True)
+    report = validate_paths(LAB_SPECS, run_osqueryi=False, oss_only=True)
     assert report.specs_checked == 12
     assert report.error_count == 0
     assert report.findings == []
+
+
+def test_fleet_directory_includes_gitops_and_platform_examples() -> None:
+    report = validate_paths([FLEET_DIR], run_osqueryi=False, oss_only=True)
+    assert report.error_count == 0
+    assert report.specs_checked > 12
 
 
 def test_bad_queries_report_expected_rules() -> None:
@@ -248,7 +260,7 @@ def test_slow_query_threshold_and_exec_error(tmp_path: Path) -> None:
                 "  spec:",
                 "    name: os_inventory",
                 "    query: SELECT name FROM os_version;",
-                "    platform: linux",
+                f"    platform: {ALL_PLATFORMS}",
             ]
         )
         + "\n",
@@ -367,7 +379,17 @@ def test_cli_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     )
     spec = tmp_path / "ok.yml"
     spec.write_text(
-        "- apiVersion: v1\n  kind: query\n  spec:\n    name: os_inventory\n    query: SELECT 1 FROM os_version;\n    platform: linux\n",
+        "\n".join(
+            [
+                "- apiVersion: v1",
+                "  kind: query",
+                "  spec:",
+                "    name: os_inventory",
+                "    query: SELECT 1 FROM os_version;",
+                "    platform: linux,darwin,windows",
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
     assert (

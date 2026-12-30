@@ -1,0 +1,25 @@
+- apiVersion: v1
+  kind: query
+  spec:
+    name: macos_launchd_inventory
+    description: Sample launchd jobs with program path on macOS hosts.
+    query: SELECT name, path, program FROM launchd LIMIT 25;
+    platform: darwin
+    interval: 3600
+    observer_can_run: false
+    automations_enabled: false
+    logging: snapshot
+    discard_data: false
+
+- apiVersion: v1
+  kind: query
+  spec:
+    name: macos_os_version
+    description: Collect macOS name, version, and architecture.
+    query: SELECT name, version, major, minor, patch, platform, arch FROM os_version;
+    platform: darwin
+    interval: 3600
+    observer_can_run: false
+    automations_enabled: false
+    logging: snapshot
+    discard_data: false

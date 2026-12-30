@@ -1,0 +1,25 @@
+org_settings:
+  org_info:
+    org_name: InfraLab GitOps example
+
+queries:
+  - name: gitops_os_inventory
+    description: Collect OS name, version, and platform on every supported OS.
+    query: SELECT name, version, platform, arch FROM os_version;
+    interval: 3600
+    platform: linux,darwin,windows
+  - path: lib/listening_ports.yml
+
+policies:
+  - name: gitops_osquery_running
+    description: Pass when osquery is running on the host.
+    resolution: Install osquery and confirm the agent process is running.
+    query: SELECT 1 FROM osquery_info;
+    platform: linux,darwin,windows
+
+labels:
+  - name: gitops_linux_hosts
+    description: Hosts whose osquery platform is a Linux distribution.
+    query: SELECT 1 FROM os_version WHERE platform IN ('ubuntu', 'debian', 'rhel', 'centos', 'amzn', 'fedora');
+    platform: linux
+    label_membership_type: dynamic

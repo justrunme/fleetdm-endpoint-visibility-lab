@@ -1,0 +1,25 @@
+- apiVersion: v1
+  kind: query
+  spec:
+    name: windows_service_inventory
+    description: Sample Windows services with display name and status.
+    query: SELECT name, display_name, status, start_type FROM services LIMIT 25;
+    platform: windows
+    interval: 3600
+    observer_can_run: false
+    automations_enabled: false
+    logging: snapshot
+    discard_data: false
+
+- apiVersion: v1
+  kind: query
+  spec:
+    name: windows_os_version
+    description: Collect Windows name, version, and architecture.
+    query: SELECT name, version, major, minor, patch, platform, arch FROM os_version;
+    platform: windows
+    interval: 3600
+    observer_can_run: false
+    automations_enabled: false
+    logging: snapshot
+    discard_data: false

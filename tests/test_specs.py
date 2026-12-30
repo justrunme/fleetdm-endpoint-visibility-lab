@@ -19,7 +19,6 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import bootstrap  # noqa: E402
 import export_inventory  # noqa: E402
 
-
 SPEC_FILES = {
     "queries.yml": "query",
     "policies.yml": "policy",
