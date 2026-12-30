@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -15,7 +16,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_FLEET_URL = os.environ.get("FLEET_URL", "http://127.0.0.1:8080")
+DEFAULT_FLEET_URL = os.environ.get("FLEET_URL", "https://127.0.0.1:8080")
+DEFAULT_CA_CERT = ROOT / "secrets" / "fleet.crt"
 DEFAULT_ADMIN_EMAIL = os.environ.get("FLEET_ADMIN_EMAIL", "admin@lab.local")
 DEFAULT_ADMIN_PASSWORD = os.environ.get("FLEET_ADMIN_PASSWORD", "LabPassword123!")
 DEFAULT_ORG_NAME = os.environ.get("FLEET_ORG_NAME", "InfraLab")
@@ -138,6 +140,25 @@ def load_yaml_file(path: Path) -> Any:
     return parse_simple_yaml(path.read_text(encoding="utf-8"))
 
 
+def resolve_ca_cert() -> Path | None:
+    env_path = os.environ.get("FLEET_CA_CERT")
+    if env_path:
+        return Path(env_path)
+    if DEFAULT_CA_CERT.is_file():
+        return DEFAULT_CA_CERT
+    return None
+
+
+def ssl_context() -> ssl.SSLContext:
+    if os.environ.get("FLEET_INSECURE_TLS") == "1":
+        context = ssl._create_unverified_context()
+        return context
+    ca_cert = resolve_ca_cert()
+    if ca_cert is not None:
+        return ssl.create_default_context(cafile=str(ca_cert))
+    return ssl.create_default_context()
+
+
 def http_request(
     method: str,
     url: str,
@@ -153,8 +174,9 @@ def http_request(
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    context = ssl_context() if url.lower().startswith("https://") else None
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
             raw = response.read()
             payload = json.loads(raw.decode("utf-8")) if raw else {}
             return response.status, payload

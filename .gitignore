@@ -16,6 +16,8 @@ htmlcov/
 # Lab runtime artifacts
 output/
 secrets/enroll_secret
+secrets/fleet.crt
+secrets/fleet.key
 *.log
 
 # Local environment

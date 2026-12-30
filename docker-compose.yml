@@ -37,6 +37,31 @@ services:
     networks:
       - fleet-lab
 
+  tls-init:
+    image: alpine:3.20
+    container_name: fleet-lab-tls-init
+    volumes:
+      - ./secrets:/secrets
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -s /secrets/fleet.crt ] && [ -s /secrets/fleet.key ]; then
+          exit 0
+        fi
+        apk add --no-cache openssl >/dev/null
+        openssl req -x509 -newkey rsa:2048 -sha256 -days 365 -nodes \
+          -keyout /secrets/fleet.key \
+          -out /secrets/fleet.crt \
+          -subj "/CN=fleet" \
+          -addext "subjectAltName=DNS:fleet,DNS:localhost,IP:127.0.0.1" \
+          -addext "basicConstraints=CA:TRUE" \
+          -addext "keyUsage=digitalSignature,keyEncipherment,keyCertSign"
+        chmod 0644 /secrets/fleet.crt /secrets/fleet.key
+    networks:
+      - fleet-lab
+    restart: "no"
+
   fleet-init:
     image: fleetdm/fleet:v4.58.0
     container_name: fleet-lab-init
@@ -59,6 +84,8 @@ services:
     container_name: fleet-lab-server
     restart: unless-stopped
     depends_on:
+      tls-init:
+        condition: service_completed_successfully
       fleet-init:
         condition: service_completed_successfully
       redis:
@@ -74,8 +101,12 @@ services:
       FLEET_MYSQL_PASSWORD: flepassword
       FLEET_REDIS_ADDRESS: redis:6379
       FLEET_SERVER_ADDRESS: 0.0.0.0:8080
-      FLEET_SERVER_TLS: "false"
+      FLEET_SERVER_TLS: "true"
+      FLEET_SERVER_CERT: /secrets/fleet.crt
+      FLEET_SERVER_KEY: /secrets/fleet.key
       FLEET_LOGGING_JSON: "true"
+    volumes:
+      - ./secrets:/secrets:ro
     entrypoint: ["fleet"]
     command: ["serve"]
     networks:
@@ -95,6 +126,7 @@ services:
     environment:
       FLEET_TLS_HOSTNAME: fleet:8080
       ENROLL_SECRET_PATH: /secrets/enroll_secret
+      FLEET_TLS_CERT_PATH: /secrets/fleet.crt
     volumes:
       - ./secrets:/secrets:ro
     cap_add:

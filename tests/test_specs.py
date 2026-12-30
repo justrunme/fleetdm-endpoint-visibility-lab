@@ -135,7 +135,11 @@ def test_docker_compose_structure() -> None:
     assert services["mysql"]["image"].startswith("mysql:8.0")
     assert services["redis"]["image"].startswith("redis:7")
     assert "fleetdm/fleet:" in services["fleet"]["image"]
-    assert services["fleet"]["environment"]["FLEET_SERVER_TLS"] in {"false", False, "False"}
+    assert services["fleet"]["environment"]["FLEET_SERVER_TLS"] in {"true", True, "True"}
+    assert services["fleet"]["environment"]["FLEET_SERVER_CERT"] == "/secrets/fleet.crt"
+    assert services["fleet"]["environment"]["FLEET_SERVER_KEY"] == "/secrets/fleet.key"
+    fleet_volumes = services["fleet"]["volumes"]
+    assert any("secrets" in str(item) for item in fleet_volumes)
     assert services["fleet-init"]["command"] == ["prepare", "db"] or services["fleet-init"][
         "command"
     ] == ["fleet", "prepare", "db"]
@@ -228,8 +232,10 @@ def test_agent_entrypoint_contains_required_flags() -> None:
         "--distributed_plugin=tls",
         "--distributed_tls_read_endpoint=/api/osquery/distributed/read",
         "--distributed_tls_write_endpoint=/api/osquery/distributed/write",
+        "--tls_server_certs",
         "--allow_unsafe",
-        "--insecure",
     ]
     for flag in required:
         assert flag in entrypoint
+    assert "--insecure" not in entrypoint
+    assert "fleet.crt" in entrypoint
